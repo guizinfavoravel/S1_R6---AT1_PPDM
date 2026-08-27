@@ -1,224 +1,189 @@
-import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  StyleSheet,
-  ActivityIndicator,
-  Button,
-  ScrollView,
-} from 'react-native';
-import * as Location from 'expo-location';
+import React, { useRef, useState } from 'react';
+import {View,Text,TouchableOpacity,StyleSheet,Image,ActivityIndicator,Alert,} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import {solicitarPermissaoLocalizacao,obterLocalizacaoAtual} from '../Services/Locationservice';
 
 export default function EnderecoScreen() {
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState(null);
-  const [coords, setCoords] = useState(null);
-  const [endereco, setEndereco] = useState({
-    rua: '',
-    numero: '',
-    bairro: '',
-    cep: '',
-    cidade: '',
-    estado: '',
-  });
+  const cameraRef = useRef(null);
 
-  const buscarEndereco = async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      // Solicita permissão de acesso à localização
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setErrorMsg('Permissão de localização negada.');
-        setLoading(false);
-        return;
+  const [permissaoCamera, solicitarPermissaoCamera] = useCameraPermissions();
+  const [permissaoLocalizacaoConcedida, setPermissaoLocalizacaoConcedida] = useState(false);
+
+  const [carregando, setCarregando] = useState(false);
+  const [foto, setFoto] = useState(null);
+  const [localizacao, setLocalizacao] = useState(null);
+
+  async function garantirPermissoes() {
+    if (!permissaoCamera || !permissaoCamera.granted) {
+      const resultadoCamera = await solicitarPermissaoCamera();
+      if (!resultadoCamera.granted) {
+        Alert.alert('Permissão necessária', 'É preciso permitir o uso da câmera para continuar.');
+        return false;
       }
-
-      // Obtém latitude, longitude e altitude atuais
-      const location = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-
-      setCoords({
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
-        altitude: location.coords.altitude,
-      });
-
-      // Geocodificação reversa: coordenadas -> endereço
-      const resultado = await Location.reverseGeocodeAsync({
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
-      });
-
-      if (resultado && resultado.length > 0) {
-        const local = resultado[0];
-        setEndereco({
-          rua: local.street || '',
-          numero: local.streetNumber || '',
-          bairro: local.district || local.subregion || '',
-          cep: local.postalCode || '',
-          cidade: local.city || local.subregion || '',
-          estado: local.region || '',
-        });
-      } else {
-        setErrorMsg('Não foi possível encontrar o endereço para esta localização.');
-      }
-    } catch (error) {
-      setErrorMsg('Erro ao obter localização: ' + error.message);
-    } finally {
-      setLoading(false);
     }
-  };
 
-  useEffect(() => {
-    buscarEndereco();
-  }, []);
+    const localizacaoOk = await solicitarPermissaoLocalizacao();
+    setPermissaoLocalizacaoConcedida(localizacaoOk);
 
-  if (loading) {
+    if (!localizacaoOk) {
+      Alert.alert('Permissão necessária', 'É preciso permitir o acesso à localização para continuar.');
+      return false;
+    }
+
+    return true;
+  }
+
+  async function tirarFoto() {
+    const permissoesOk = await garantirPermissoes();
+    if (!permissoesOk || !cameraRef.current) return;
+
+    try {
+      setCarregando(true);
+
+      const [fotoCapturada, dadosLocalizacao] = await Promise.all([
+        cameraRef.current.takePictureAsync({ quality: 0.7 }),
+        obterLocalizacaoAtual(),
+      ]);
+
+      setFoto(fotoCapturada);
+      setLocalizacao(dadosLocalizacao);
+    } catch (erro) {
+      Alert.alert('Erro', 'Não foi possível capturar a foto ou obter a localização.');
+      console.log(erro);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  function tirarNovamente() {
+    setFoto(null);
+    setLocalizacao(null);
+  }
+
+  if (!permissaoCamera) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#007AFF" />
-        <Text style={styles.loadingText}>Buscando sua localização...</Text>
-      </View>
+      <SafeAreaView style={styles.centro}>
+        <ActivityIndicator size="large" color="#D50000" />
+      </SafeAreaView>
+    );
+  }
+
+  if (!permissaoCamera.granted) {
+    return (
+      <SafeAreaView style={styles.centro}>
+        <Text style={styles.textoPermissao}>
+          Precisamos da sua permissão para usar a câmera
+        </Text>
+        <TouchableOpacity style={styles.botao} onPress={garantirPermissoes}>
+          <Text style={styles.textoBotao}>Conceder permissão</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
+
+  if (foto) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.previewContainer}>
+          <Image source={{ uri: foto.uri }} style={styles.previewImagem} />
+
+          {localizacao && (
+            <View style={styles.overlay}>
+              <Text style={styles.overlayTexto}>
+                {localizacao.enderecoFormatado}
+              </Text>
+              <Text style={styles.overlayTexto}>
+                Lat: {localizacao.latitude.toFixed(6)}  Long: {localizacao.longitude.toFixed(6)}
+              </Text>
+            </View>
+          )}
+        </View>
+
+        <TouchableOpacity style={styles.botao} onPress={tirarNovamente}>
+          <Text style={styles.textoBotao}>Tirar outra foto</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
     );
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.titulo}>Meu Endereço</Text>
+    <SafeAreaView style={styles.container}>
+      <CameraView ref={cameraRef} style={styles.camera} facing="back" />
 
-      {errorMsg ? (
-        <Text style={styles.erro}>{errorMsg}</Text>
-      ) : (
-        <>
-          {coords && (
-            <View style={styles.coordsBox}>
-              <Text style={styles.coordsText}>
-                Lat: {coords.latitude.toFixed(6)}  |  Long: {coords.longitude.toFixed(6)}
-              </Text>
-              <Text style={styles.coordsText}>
-                Altitude: {coords.altitude ? `${coords.altitude.toFixed(1)} m` : 'N/D'}
-              </Text>
-            </View>
-          )}
-
-          <Campo
-            label="Rua"
-            valor={endereco.rua}
-            onChangeText={(v) => setEndereco({ ...endereco, rua: v })}
-          />
-          <Campo
-            label="Número (aproximado)"
-            valor={endereco.numero}
-            onChangeText={(v) => setEndereco({ ...endereco, numero: v })}
-          />
-          <Campo
-            label="Bairro"
-            valor={endereco.bairro}
-            onChangeText={(v) => setEndereco({ ...endereco, bairro: v })}
-          />
-          <Campo
-            label="CEP"
-            valor={endereco.cep}
-            onChangeText={(v) => setEndereco({ ...endereco, cep: v })}
-          />
-          <Campo
-            label="Cidade"
-            valor={endereco.cidade}
-            onChangeText={(v) => setEndereco({ ...endereco, cidade: v })}
-          />
-          <Campo
-            label="Estado"
-            valor={endereco.estado}
-            onChangeText={(v) => setEndereco({ ...endereco, estado: v })}
-          />
-        </>
-      )}
-
-      <View style={styles.botaoContainer}>
-        <Button title="Atualizar Localização" onPress={buscarEndereco} />
-      </View>
-    </ScrollView>
-  );
-}
-
-// Componente reutilizável: LABEL + TEXTINPUT
-function Campo({ label, valor, onChangeText }) {
-  return (
-    <View style={styles.campoContainer}>
-      <Text style={styles.label}>{label}</Text>
-      <TextInput
-        style={styles.input}
-        value={valor}
-        onChangeText={onChangeText}
-        placeholder="Não informado"
-      />
-    </View>
+      <TouchableOpacity
+        style={styles.botaoCapturar}
+        onPress={tirarFoto}
+        disabled={carregando}
+        activeOpacity={0.8}
+      >
+        {carregando ? (
+          <ActivityIndicator color="#fff" />
+        ) : (
+          <Text style={styles.textoBotao}>Capturar local</Text>
+        )}
+      </TouchableOpacity>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    padding: 20,
-    paddingTop: 60,
-    backgroundColor: '#f5f5f5',
-    flexGrow: 1,
-  },
-  center: {
     flex: 1,
-    justifyContent: 'center',
+    backgroundColor: '#000',
+  },
+  centro: {
+    flex: 1,
     alignItems: 'center',
-    backgroundColor: '#f5f5f5',
+    justifyContent: 'center',
+    padding: 24,
+    backgroundColor: '#F5F5F5',
   },
-  loadingText: {
-    marginTop: 12,
+  textoPermissao: {
     fontSize: 16,
-    color: '#333',
+    textAlign: 'center',
+    color: '#111111',
+    marginBottom: 16,
   },
-  titulo: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 20,
-    color: '#222',
+  camera: {
+    flex: 1,
   },
-  erro: {
-    color: '#c0392b',
-    fontSize: 16,
-    marginBottom: 20,
+  botaoCapturar: {
+    backgroundColor: '#D50000',
+    padding: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  coordsBox: {
-    backgroundColor: '#e8f0fe',
-    padding: 12,
+  botao: {
+    backgroundColor: '#D50000',
+    padding: 16,
     borderRadius: 8,
-    marginBottom: 20,
+    alignItems: 'center',
+    margin: 16,
   },
-  coordsText: {
-    fontSize: 13,
-    color: '#333',
+  textoBotao: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
   },
-  campoContainer: {
-    marginBottom: 14,
+  previewContainer: {
+    flex: 1,
   },
-  label: {
+  previewImagem: {
+    flex: 1,
+    width: '100%',
+  },
+  overlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    padding: 12,
+  },
+  overlayTexto: {
+    color: '#fff',
     fontSize: 14,
     fontWeight: '600',
-    marginBottom: 4,
-    color: '#444',
-  },
-  input: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: '#111',
-  },
-  botaoContainer: {
-    marginTop: 10,
-    marginBottom: 40,
   },
 });
